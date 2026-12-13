@@ -2650,7 +2650,7 @@ function ew_alter_text($sek)
     return sprintf(ew_t('ALTER.T'), (int) floor($sek / 86400));
 }
 
-/** Suchtext fuer ein Feld der Statuszeile (Hausform, CLAUDE.md 9). */
+/** Suchtext fuer ein Feld der Statuszeile (Hausform, Hausregeln 9). */
 function ew_suchtext($feld)
 {
     return '\i;' . $feld . '=\i\v';

@@ -42,6 +42,8 @@
  * (c) Ecowitt-Weiche Plugin Authors - MIT-Lizenz
  */
 
+require_once __DIR__ . '/eingaben.php';
+eingaben_pruefen();
 require_once __DIR__ . '/ew_lib.php';
 
 $ew_cfg = ew_config(false);

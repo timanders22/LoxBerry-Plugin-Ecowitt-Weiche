@@ -5,6 +5,7 @@ require_once __DIR__ . '/meldung.php';     // Statusmeldungen an SignalBot (seit
  * sichern" und "Einstellungen zurueckspielen" verhalten sich in allen Plugins des Hauses gleich. Liegt neben
  * dieser Datei und schuetzt sich selbst gegen doppeltes Laden. */
 require_once __DIR__ . '/sicherung.php';
+require_once __DIR__ . '/schaubild.php';
 require_once __DIR__ . '/haus_bereiche.php';     // gemeinsame Bereiche unter haus/ (seit 0.9.41, Regeln/07)
 /**
  * Ecowitt-Weiche - gemeinsamer Unterbau
@@ -119,6 +120,7 @@ function ew_paths()
 function ew_vorgaben()
 {
     return ew_ansage_vorgaben() + array(
+        'schaubild'   => schaubild_vorgaben(),
         'primaer'     => '',
         'ersatz'      => '',
         'pfad'        => '/get_livedata_info',
@@ -477,6 +479,7 @@ function ew_kurz($s, $n = 80)
  */
 function ew_wert_pruefen($k, $w)
 {
+    if ($k === 'schaubild') { return schaubild_block_ok($w) ? array(true, $w, '') : array(false, null, ew_t('SCHAUBILD.BLOCK_FORM')); }
     $ok = false;
     $wert = null;
     switch ($k) {
@@ -573,12 +576,20 @@ function ew_lade_b($maskiert = true)
     return $b;
 }
 
+/** Der verwendete Stand mit dem Sprachblock, wie er im Betrieb gilt (ein ungueltiger als 'aus'). */
+function ew_lade_verwendet($cfg = null)
+{
+    if (!is_array($cfg)) { $cfg = ew_config(false); }
+    if (is_array($cfg) && array_key_exists('tts', $cfg)) { $cfg['tts'] = ew_tts($cfg); }
+    return $cfg;
+}
+
 /** Die Lade-Beanstandungen: rohe Dateiwerte gegen den verwendeten Stand ($cfg, sonst ew_config(false)). */
 function ew_lade_beanstandungen($cfg = null, $maskiert = true)
 {
     $d = ew_lade_roh();
     if ($d === null) { return array(); }
-    $v = is_array($cfg) ? $cfg : ew_config(false);
+    $v = ew_lade_verwendet($cfg);
     return is_array($v) ? sicherung_lade_beanstandungen(ew_lade_b($maskiert), $d, $v) : array();
 }
 
@@ -586,7 +597,7 @@ function ew_lade_beanstandungen($cfg = null, $maskiert = true)
 function ew_lade_behalten(array $c)
 {
     $d = ew_lade_roh();
-    $v = ew_config(false);
+    $v = ew_lade_verwendet();
     if ($d === null || !is_array($v)) { return $c; }
     list($c, ) = sicherung_lade_behalten($c, $d, $v, sicherung_lade_beanstandungen(ew_lade_b(false), $d, $v));
     return $c;
@@ -1496,6 +1507,17 @@ function ew_ansage_vorgaben()
     return array('tts' => ansage_werk_block(), 'ansage_regeln' => ansage_regeln_vorgaben(), 'ansage_haken' => array('ausfall' => 1), 'meldung' => meld_vorgaben(ew_meld_haken_vorgabe(), ew_meld_haken_vorgabe()), 'ansage_token_herkunft' => array(), 'ansage_aus_datei' => 0);
 }
 
+/** Der Satz, warum ein Schluessel der Sprachansagen nicht gilt (nie ein Wert); ohne Kennung des Moduls der allgemeine Satz. */
+function ew_ansage_warum($k, $w)
+{
+    $g = '';
+    if ($k === 'tts' && is_array($w)) { ansage_wert_pruefen(ansage_sicherung_bereinigen($w), $g, ew_ansage_modi()); }
+    if ($k === 'ansage_regeln' && is_array($w)) { ansage_regeln_wert($w, $g); }
+    if ($g === '') { return ew_t('ANSAGEPLUGIN.M_FEHL'); }
+    $t = ansage_kennung_text($g, ew_ansage_k());
+    return strpos($t, $k . '.') === 0 ? $t : $k . ': ' . $t;
+}
+
 /** Wertpruefung fuer die Sprachansagen: null = nicht meine Schluessel, sonst tauglich ja/nein. */
 function ew_ansage_wert($k, $w)
 {
@@ -1964,7 +1986,7 @@ function ew_sicherung_beschreibung()
                           * sie abgewiesen. Gemessen am Block der DATEI, denn Regel 3 des Moduls setzt ein leeres
                           * Feld vorher auf den geltenden Wert. */
                          if (ansage_sicherung_mangel($roh) || ew_ansage_wert('tts', ansage_sicherung_bereinigen($w)) !== true) {
-                             return ew_t('ANSAGEPLUGIN.M_FEHL');
+                             return ew_e(ew_ansage_warum('tts', $w));
                          }
                          return '';
                      },
@@ -1975,6 +1997,7 @@ function ew_sicherung_beschreibung()
         'ansage_regeln' => sicherung_block(array_keys(ansage_regeln_vorgaben())),
         'ansage_haken' => sicherung_block(array('ausfall')),
         'meldung'      => meld_sicherung_knoten(ew_ansage_anlaesse(), ew_meld_k()),     // 0.9.41
+        'schaubild'    => schaubild_sicherung_knoten(array('t' => 'ew_t')),
     );
     /* Normalform wie bisher: Wartezeit und Schalter als Zahl (ew_wert_pruefen() gibt sie zurueck). */
     foreach (array('timeout', 'pruefe_wert', 'mqtt_ein', 'haus_wetter_ein', 'haus_klima_ein') as $s) {
@@ -2003,7 +2026,7 @@ function ew_sicherung_beschreibung()
         'uebersetzer' => 'ew_sicherung_alt_erkennen',
         'pruefen' => function ($k, $w) {
             $a = ew_ansage_wert($k, $w);
-            if ($a !== null) { return $a ? '' : ew_t('ANSAGEPLUGIN.M_FEHL'); }
+            if ($a !== null) { return $a ? '' : ew_e(ew_ansage_warum((string) $k, $w)); }
             list($ok, , $grund) = ew_wert_pruefen($k, $w);
             /* 0.9.41: kein Praefix auf einem gemeinsamen Bereich unter haus/ (Regeln/07) - wie im Formular. */
             if ($ok && $k === 'mqtt_praefix' && is_string($w) && hb_bereich($w) !== '') {
@@ -2044,7 +2067,7 @@ function ew_sicherung_klartext()
 function ew_sicherung_spaete_schluessel()
 {
     /* 0.9.38: die Haus-Themen kennt eine Sicherung bis 0.9.37 nicht - fehlen sie, bleibt der geltende Wert. */
-    return array('mqtt_ein', 'mqtt_praefix', 'tts', 'ansage_regeln', 'ansage_haken', 'haus_wetter_ein', 'haus_klima_ein',
+    return array('schaubild', 'mqtt_ein', 'mqtt_praefix', 'tts', 'ansage_regeln', 'ansage_haken', 'haus_wetter_ein', 'haus_klima_ein',
                  'haus_aussen_bereich', 'haus_aussen_name', 'haus_basis_bereich', 'haus_basis_name');
 }
 
@@ -4497,7 +4520,7 @@ function ew_pruef_haus(array $c, $messen)
         if ($a !== EW_HAUS_ANBIETER || $zt === '' || (isset($merk[$b . '/zeit']) && (string) $merk[$b . '/zeit'] !== $zt)) {
             $fehlt[] = $b . ' (anbieter "' . ew_kurz($a, 30) . '", zeit "' . ew_kurz($zt, 12) . '")';
         } else {
-            $gut[] = $b . ' (zeit ' . (ctype_digit($zt) ? date('d.m.Y H:i:s', (int) $zt) : $zt) . ')';
+            $gut[] = $b . ' (zeit ' . (preg_match('/^[0-9]+\z/', (string) $zt) === 1 ? date('d.m.Y H:i:s', (int) $zt) : $zt) . ')';
         }
     }
     if ($fehlt) {

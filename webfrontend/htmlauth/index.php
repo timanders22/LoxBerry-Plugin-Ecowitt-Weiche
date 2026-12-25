@@ -24,6 +24,9 @@
    auffaellt, sondern erst als HTTP 500 auf der Anlage.
 
    Vorrang hat die Umgebungsvariable, die LoxBerry selbst setzt. */
+require_once __DIR__ . '/eingaben.php';
+eingaben_pruefen(array('tts_ziel_art' => 1, 'tts_ziel_ein' => 1, 'tts_ziel_laut' => 1, 'tts_ziel_loeschen' => 1,
+    'tts_ziel_sprache' => 1, 'tts_ziel_wo' => 1));
 $ew_kandidaten = array();
 $ew_html = getenv('LBPHTMLDIR');
 if ($ew_html !== false && $ew_html !== '') {
@@ -95,7 +98,7 @@ if ($ew_lb !== '' && is_file($ew_lb . '/libs/phplib/loxberry_system.php')) {
 
 
 /* ---------- Reiter: Positivliste, ids und Leiste gehoeren zusammen -------- */
-$ew_reiter = array('tab-settings', 'tab-mqtt', 'tab-loxone', 'tab-test');
+$ew_reiter = array('tab-settings', 'tab-schaubild', 'tab-mqtt', 'tab-loxone', 'tab-test');
 $ew_tab = 'tab-settings';
 if (isset($_POST['activetab']) && in_array((string) $_POST['activetab'], $ew_reiter, true)) {
     $ew_tab = (string) $_POST['activetab'];
@@ -113,6 +116,10 @@ $ew_fehler = array();
 $ew_probe = null;
 $ew_eingaben = null;
 $ew_post = isset($_SERVER['REQUEST_METHOD']) && $_SERVER['REQUEST_METHOD'] === 'POST';
+
+$ew_sb = require __DIR__ . '/schaubild_linie.php';
+$ew_sb_felder = ew_fmt() . '<input data-role="none" type="hidden" name="activetab" value="tab-schaubild">';
+if (!$ew_post) { schaubild_abruf($ew_sb, $ew_sb_felder); }
 
 /* Das Ergebnis der vorigen Anfrage (Einmalmeldung, O1) - NUR beim GET
    gelesen. Beim POST hat es nichts zu suchen: ein Fehlertext von vorhin
@@ -155,6 +162,13 @@ if ($ew_wache !== '') {
         $_POST['activetab'] = $ew_reiter_merk;
     }
     $ew_fehler[] = $ew_wache;
+}
+
+if ($ew_post && isset($_POST['action']) && $_POST['action'] === 'schaubild') {
+    list($ew_sb_ok, $ew_sb_satz) = schaubild_absenden($ew_sb, $_POST);
+    if ($ew_sb_ok) { $ew_meldung = $ew_sb_satz; } else { $ew_fehler[] = $ew_sb_satz; }
+    $ew_tab = 'tab-schaubild';
+    $ew_cfg = ew_config();
 }
 
 /* Ein Formularfeld als Zeichenkette, am Rand gekuerzt; ein Feld (name[]=)
@@ -501,7 +515,7 @@ if ($ew_post && sicherung_lade_eingang($_POST) !== '') {
         $ew_fehler[] = sicherung_t('K_LADE_HAKEN_FEHLT', $ew_ladeb);
     } else {
         $ew_ld = ew_lade_roh();
-        $ew_lv = ew_config(false);
+        $ew_lv = ew_lade_verwendet();
         $ew_un = array();
         if ($ew_ld !== null && is_array($ew_lv)) {
             list($ew_lneu, $ew_un) = sicherung_lade_uebernehmen_stand($ew_ld, $ew_lv, sicherung_lade_beanstandungen($ew_ladeb, $ew_ld, $ew_lv));
@@ -600,7 +614,14 @@ if ($ew_rahmen) {
 .sm-pre { background: #f4f4f4; border: 1px solid #ccc; padding: 10px; font-size: 0.85em;
     overflow: auto; margin: 8px 0; }
 .sm-knopfreihe { display: flex; flex-wrap: wrap; gap: 10px; margin: 10px 0 4px; align-items: stretch; }
-.sm-knopfreihe form { margin: 0; display: flex; }
+.sm-knopfreihe form { margin: 0; display: flex; flex-wrap: wrap; gap: 10px; max-width: 100%; }
+.sm-knopfreihe form > label, .sm-knopfreihe form > input { align-self: center; }
+@media (max-width: 640px) {
+    .sm-wrap .sm-knopfreihe .sm-btn, .sm-wrap a.sm-btn, .sm-wrap button.sm-btn { min-width: 0; max-width: 100%; box-sizing: border-box; white-space: normal; flex-shrink: 1; }
+    .sm-wrap select[data-role], .sm-wrap textarea[data-role], .sm-wrap input[data-role] { max-width: 100%; box-sizing: border-box; }
+    .sm-wrap label { white-space: normal; }
+    .sm-wrap code, .sm-wrap .sm-mono { overflow-wrap: anywhere; }
+}
 .sm-wrap .sm-knopfreihe .sm-btn, .sm-wrap a.sm-btn, .sm-wrap button.sm-btn {
     flex: 0 0 auto; min-width: 250px; text-align: center; display: inline-flex;
     align-items: center; justify-content: center; line-height: 1.25;
@@ -722,6 +743,8 @@ if (empty($ew_cfg['mqtt_ein'])) {
 <div class="sm-tabs">
   <a class="sm-tab<?= $ew_tab === 'tab-settings' ? ' sm-active' : '' ?>" data-ziel="tab-settings"
      href="index.php?form=settings"><?php echo ew_t('REITER.EINSTELLUNGEN'); ?></a>
+  <a class="sm-tab<?= $ew_tab === 'tab-schaubild' ? ' sm-active' : '' ?>" data-ziel="tab-schaubild"
+     href="index.php?form=schaubild"><?php echo ew_t('SCHAUBILD.REITER'); ?></a>
   <a class="sm-tab<?= $ew_tab === 'tab-mqtt' ? ' sm-active' : '' ?>" data-ziel="tab-mqtt"
      href="index.php?form=mqtt"><?php echo ew_t('REITER.MQTT'); ?></a>
   <a class="sm-tab<?= $ew_tab === 'tab-loxone' ? ' sm-active' : '' ?>" data-ziel="tab-loxone"
@@ -832,6 +855,11 @@ $ew_mq_gw = ew_mqtt_gateway();
 $ew_mq_pf = ew_mqtt_praefix($ew_cfg);
 $ew_mq_takt = ew_takt_lesen();
 list($ew_mq_abo_da, $ew_mq_abo_ok) = ew_abo_pruefen($ew_cfg); ?>
+<div class="sm-seite<?= $ew_tab === 'tab-schaubild' ? ' sm-active' : '' ?>" id="tab-schaubild">
+<h2><?php echo ew_t('SCHAUBILD.REITER'); ?></h2>
+<?= schaubild_reiter_html($ew_sb, $ew_sb_felder) ?>
+</div>
+
 <div class="sm-seite<?= $ew_tab === 'tab-mqtt' ? ' sm-active' : '' ?>" id="tab-mqtt">
 <h2><?php echo ew_t('MQTT.H'); ?></h2>
 <div class="sm-step"><?php echo ew_t('MQTT.ERKLAERUNG'); ?></div>
@@ -1472,6 +1500,8 @@ $ew_selbst[] = array('was' => ew_t('TEXT.S_MQTT_EINHEIT'), 'lage' => $ew_r[0], '
    alle Reiter werden mitgerendert). */
 $ew_r = ew_pruef_haus($ew_cfg, $ew_tab === 'tab-test');
 $ew_selbst[] = array('was' => ew_t('TEXT.S_HAUS'), 'lage' => $ew_r[0], 'wie' => $ew_r[1]);
+$ew_r = schaubild_pruefzeile($ew_sb);
+$ew_selbst[] = array('was' => ew_t('SCHAUBILD.PRUEFUNG'), 'lage' => $ew_r[0] ? 'ok' : 'fehl', 'wie' => $ew_r[1]);
 
 $ew_cfgdatei = ew_paths()['cfgdatei'];
 $ew_schreib = is_writable(is_file($ew_cfgdatei) ? $ew_cfgdatei : dirname($ew_cfgdatei));
@@ -1517,6 +1547,7 @@ $ew_zeilen = is_file($ew_logdatei) ? array_slice(array_reverse(file($ew_logdatei
 </div>
 
 </div>
+<script src="beschriftung.js?v=<?= (int) @filemtime(__DIR__ . '/beschriftung.js') ?>" defer></script>
 <?php
 if ($ew_rahmen) {
     LBWeb::lbfooter();

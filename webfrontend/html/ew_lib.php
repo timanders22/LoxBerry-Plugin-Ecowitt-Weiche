@@ -7,6 +7,7 @@ require_once __DIR__ . '/meldung.php';     // Statusmeldungen an SignalBot (seit
 require_once __DIR__ . '/sicherung.php';
 require_once __DIR__ . '/schaubild.php';
 require_once __DIR__ . '/haus_bereiche.php';     // gemeinsame Bereiche unter haus/ (seit 0.9.41, Regeln/07)
+require_once __DIR__ . '/gesund.php';
 /**
  * Ecowitt-Weiche - gemeinsamer Unterbau
  *
@@ -2241,7 +2242,10 @@ function ew_sprachdatei()
        LBHOMEDIR auf den festen Geraetepfad zurueck (Fall W3, vorher rot). */
     $lb = ew_paths()['lbhome'];
     $g = $lb !== '' ? $lb . '/config/system/general.json' : '';
-    if ($g !== '' && is_file($g)) {
+    $env = strtolower(substr((string) getenv('LBLANG'), 0, 2));   // Vorrang (Regeln/03); setzt auch der Healthcheck
+    if ($env === 'de' || $env === 'en') {
+        $lang = $env;
+    } elseif ($g !== '' && is_file($g)) {
         $d = json_decode((string) @file_get_contents($g), true);
         if (isset($d['Base']['Lang']) && $d['Base']['Lang'] === 'en') {
             $lang = 'en';
@@ -2722,7 +2726,7 @@ function ew_marke_frisch($marke)
         return false;
     }
     $alter = time() - (int) $t;
-    return $alter >= 0 && $alter < EW_MARKE_FRIST;
+    return $alter >= -300 && $alter < EW_MARKE_FRIST;
 }
 /* Ein Lauf, der laenger zurueckliegt, ist im Reiter Test ein Befund. */
 define('EW_TAKT_ALT', 180);
@@ -3106,8 +3110,7 @@ function ew_mqtt_gateway()
     }
     $aus['gefunden'] = 1;
     $aus['fassung'] = (isset($m['Gatewayversion']) && is_numeric($m['Gatewayversion'])) ? (int) $m['Gatewayversion'] : 1;
-    $aus['autostart'] = (isset($m['Gatewayautostart'])
-        && in_array((string) $m['Gatewayautostart'], array('1', 'true'), true)) ? 1 : 0;
+    $aus['autostart'] = gesund_autostart(isset($m['Gatewayautostart']) ? $m['Gatewayautostart'] : null) ? 1 : 0;
     $port = isset($m['Udpinport']) ? (int) $m['Udpinport'] : 0;
     if ($port > 0 && $port <= 65535) {
         $aus['udpport'] = $port;
@@ -3390,64 +3393,28 @@ function ew_pruef_mqtt_abo($c = null)
     return array('fehl', sprintf(ew_t($da ? 'TEST.ABO_FALSCH' : 'TEST.ABO_FEHLT'), $soll));
 }
 
-/**
- * Nachtwelle N3 (0.9.26): die angehakten Datenpunkte aus config/system/subscriptions.json des MQTT-Gateways V2
- * (Subscriptions[].Id je Thema, Noncached; Form wie Govee gv_mqtt_v2_haken_lage(), MGiSmart mg_v2_abos()). Rein.
- * Rueckgabe array(Thema => Noncached bool), null = keine JSON-Daten. Ohne Liste in der Datei: leer (nichts angehakt).
- */
+/** Die angehakten Themen des MQTT-Gateways V2 (gesund.php): Thema => Noncached, null = nicht lesbar. */
 function ew_mqtt_v2_abos($daten)
 {
-    if (!is_array($daten)) { return null; }
-    $liste = array();
-    foreach (array('Subscriptions', 'subscriptions') as $s) {
-        if (isset($daten[$s]) && is_array($daten[$s])) { $liste = $daten[$s]; break; }
-    }
-    $abo = array();
-    foreach ($liste as $e) {
-        if (!is_array($e)) { continue; }
-        $id = '';
-        foreach (array('Id', 'id', 'Topic', 'topic') as $k) {
-            if (isset($e[$k]) && is_string($e[$k])) { $id = trim($e[$k]); break; }
-        }
-        if ($id === '') { continue; }
-        $nc = false;
-        foreach (array('Noncached', 'noncached') as $k) {
-            if (isset($e[$k]) && is_scalar($e[$k])) {
-                $nc = ($e[$k] === true || in_array(strtolower(trim((string) $e[$k])), array('1', 'true', 'yes', 'on'), true));
-                break;
-            }
-        }
-        $abo[$id] = !empty($abo[$id]) || $nc;
-    }
-    return $abo;
+    return gesund_abos($daten);
 }
 
 /**
- * Nachtwelle N3 (0.9.26): Soll gegen Ist (Rein). Soll kommt aus ew_mqtt_namen() - derselben Liste wie die Hakenliste
- * im Reiter Einbindung, Schritt 2: die Klasse kern immer, wahl/batterie/batterie_wahl nur, wenn die Station das Thema
- * geliefert hat ($geliefert = die Themen aus takt.json 'letzte'; "wer einen Sensor nicht hat, hakt ihn nicht an"),
- * weitere (status/ts) nie. "Noncached" braucht kein Datenpunkt (Reiter Einbindung) - traegt einer es trotzdem, steht
- * er in nc_zuviel[] und ist ein Fehler (Hausform wie MGiSmart 1.1.28 mg_v2_haken_abgleich(), Vereinheitlichung
- * 29.10.2026). Rueckgabe array(ok bool, fehlt[], angehakt, soll, davon kern, nc_zuviel[]).
+ * Die Hakenliste des Reiters Einbindung (Schritt 2) fuer den Abgleich: die Klasse kern immer, wahl/batterie/
+ * batterie_wahl nur, wenn die Station das Thema geliefert hat (takt.json 'letzte'), weitere (status/ts) nie.
+ * "Noncached" braucht kein Datenpunkt.
  */
-function ew_mqtt_v2_abgleich(array $namen, array $abo, $praefix, array $geliefert)
+function ew_mqtt_v2_soll(array $c)
 {
-    $fehlt = array();
-    $zuviel = array();
-    $da = 0;
-    $soll = 0;
-    $kern = 0;
-    foreach ($namen as $e) {
-        if ($e['klasse'] === 'weitere') { continue; }
-        if ($e['klasse'] !== 'kern' && !in_array($e['thema'], $geliefert, true)) { continue; }
-        $soll++;
-        if ($e['klasse'] === 'kern') { $kern++; }
-        $t = $praefix . '/' . $e['thema'];
-        if (!array_key_exists($t, $abo)) { $fehlt[] = $t; continue; }
-        $da++;
-        if ($abo[$t]) { $zuviel[] = $t; }   // kein Datenpunkt braucht Noncached
+    $t = ew_takt_lesen();
+    $geliefert = (isset($t['letzte']) && is_array($t['letzte'])) ? array_map('strval', array_keys($t['letzte'])) : array();
+    $soll = array();
+    foreach (ew_mqtt_namen($c) as $e) {
+        if ($e['klasse'] === 'weitere' || ($e['klasse'] !== 'kern' && !in_array($e['thema'], $geliefert, true))) { continue; }
+        $thema = ew_mqtt_praefix($c) . '/' . $e['thema'];
+        $soll[] = array('thema' => $thema, 'name' => $thema, 'noncached' => false, 'klasse' => $e['klasse']);
     }
-    return array(!$fehlt && !$zuviel, $fehlt, $da, $soll, $kern, $zuviel);
+    return $soll;
 }
 
 /** (3b) Nachtwelle N3 (0.9.26): unter Gateway V2 alle Datenpunkte der Hakenliste angehakt? Liest nur general.json
@@ -3469,9 +3436,9 @@ function ew_pruef_mqtt_v2($c = null)
     if ($abo === null) {
         return array('hinweis', ew_t('TEST.V2_UNKLAR_DATEI'));
     }
-    $t = ew_takt_lesen();
-    $geliefert = (isset($t['letzte']) && is_array($t['letzte'])) ? array_map('strval', array_keys($t['letzte'])) : array();
-    list($ok, $fehlt, $da, $soll, $kern, $zuviel) = ew_mqtt_v2_abgleich(ew_mqtt_namen($c), $abo, ew_mqtt_praefix($c), $geliefert);
+    $liste = ew_mqtt_v2_soll($c);
+    $kern = count(array_keys(array_column($liste, 'klasse'), 'kern', true));
+    list($ok, $fehlt, , $zuviel, $da, $soll) = gesund_haken_abgleich($liste, $abo);
     if ($soll === 0) {
         return array('hinweis', ew_t('TEST.V2_LEER'));   // leere Hakenliste: kein Urteil
     }
@@ -3481,6 +3448,55 @@ function ew_pruef_mqtt_v2($c = null)
     return array('fehl', sprintf(ew_t('TEST.V2_FEHLT'), $da, $soll, !$fehlt ? '-' : (count($fehlt) > 10
         ? implode(', ', array_slice($fehlt, 0, 10)) . ' … (+' . (count($fehlt) - 10) . ')' : implode(', ', $fehlt)))
         . ($zuviel ? '; ' . sprintf(ew_t('TEST.V2_NC_ZUVIEL'), implode(', ', $zuviel)) : ''));
+}
+
+/** Lage fuer den Healthcheck (gesund.php). Ohne MQTT fragt nur der Miniserver die Station (live.php), dann gibt es keinen Takt. */
+function ew_gesund_lage()
+{
+    $c = ew_config(false);
+    $adr = array();
+    foreach (array('primaer', 'ersatz') as $k) {
+        if ($c !== null && trim((string) $c[$k]) !== '') { $adr[$k] = ew_adresse_sauber($c[$k]); }
+    }
+    $mqtt = $c !== null && !empty($c['mqtt_ein']);
+    $jetzt = time();
+    $s = ew_stand_lesen();
+    $alter = ew_alter($s, $jetzt);
+    $b = array();
+    if (!$adr) {
+        $b[] = gesund_b_einrichten(ew_t('TEXT.L_PRIMAER'));
+    } elseif (!array_filter($adr)) {
+        $b[] = gesund_b_fehlt(array(ew_t('TEXT.L_PRIMAER')));
+    } else {
+        $frage = empty($s['ts']) ? -1 : max(0, $jetzt - (int) $s['ts']);
+        if ($mqtt) {
+            $t = ew_takt_lesen();
+            $lauf = gesund_b_alter('LAUF', empty($t['ts']) ? -1 : max(0, $jetzt - (int) $t['ts']), EW_VERALTET, EW_TAKT_ALT);
+            $b[] = $lauf !== null ? $lauf : gesund_b_alter('MESSUNG', $alter, EW_VERALTET, EW_VERALTET / 3);
+            $b = array_merge($b, ew_gesund_haus($c, $jetzt));
+        } elseif ($frage < 0 || $frage > 3600) {
+            $b[] = array(6, $frage < 0 ? ew_t('GESUND.NIE_GEFRAGT') : sprintf(ew_t('GESUND.UNGEFRAGT'), gesund_dauer($frage)));
+        } else {
+            $b[] = gesund_b_alter('MESSUNG', $alter, EW_VERALTET, EW_VERALTET / 3);
+        }
+        if (!empty($s['ok']) && $s['quelle'] === 'ersatz' && !empty($adr['primaer'])) { $b[] = array(6, ew_t('GESUND.AUSWEICH')); }
+    }
+    return array('bereit' => (bool) $adr, 'befunde' => $b, 'gut' => gesund_gut('MESSUNG', $alter),
+        'mqtt' => $mqtt ? 'udp' : '', 'haken' => $mqtt ? ew_mqtt_v2_soll($c) : null);
+}
+
+/** Die Haus-Themen im Healthcheck. voll_ts wird bei gelungener Sitzung spaetestens alle EW_HAUS_VOLL s neu. */
+function ew_gesund_haus(array $c, $jetzt)
+{
+    list($liste, $schlecht) = ew_haus_zuordnung($c);
+    $l = ew_haus_lauf_lesen();
+    $b = array($schlecht ? array(4, ew_t('GESUND.HAUS_NAME')) : null);
+    if (!$liste || empty($l['sitzung']['lage'])) { return $b; }
+    $lage = $l['sitzung']['lage'] === 'ok' ? null
+        : gesund_b_alter('WERTE', empty($l['voll_ts']) ? -1 : max(0, $jetzt - (int) $l['voll_ts']), EW_HAUS_STUMM);
+    if ($lage !== null) { $b[] = array(max(4, $lage[0]), ew_t('GESUND.HAUS_BROKER')); }
+    if (!empty($l['konflikte'])) { $b[] = array(4, ew_t('GESUND.HAUS_FREMD')); }
+    return $b;
 }
 
 /** (4) Einheiten der Station: nur ein Hinweis. */

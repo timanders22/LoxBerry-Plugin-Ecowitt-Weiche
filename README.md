@@ -1,6 +1,6 @@
 # LoxBerry-Plugin „Ecowitt-Weiche"
 
-Version 0.9.45
+Version 0.9.46
 
 Holt die Messwerte einer Ecowitt-Wetterstation über **zwei** Netzwerkschnittstellen
 und reicht die Antwort derjenigen durch, die gerade trägt. In der Loxone-Projektdatei
@@ -15,6 +15,13 @@ Werte auf Wunsch auch jede Minute über MQTT in Virtuelle Eingänge – der Weg 
 * Schaltet nichts, misst nichts, speichert keine Messwerte zwischen.
 * Liefert die Vorlagen für Loxone Config (Zustandsbehälter und Beispiel-Stationsbehälter) und drei
   Baustein-Listen aus dem gemeinsamen Musterprojekt, je mit Bild und Schritt-für-Schritt-Anleitung.
+
+## Neu in 0.9.46
+
+- **Berichtigt – Ausfallmeldung gleich nach einer Pause:** Scheiterte die letzte Abfrage vor dem Herunterfahren, einem Update oder dem Ausschalten von MQTT und auch die erste danach, sagte das Plugin sofort „liefert seit mindestens fünf Minuten keine frischen Werte“ und eine Minute später „liefert wieder Werte“. Jetzt beginnen die fünf Minuten nach einer Pause von mehr als zehn Minuten neu; bleibt die Station stumm, kommt die Meldung danach einmal.
+- **Berichtigt – Abfrage ausgeschaltet:** Wurde MQTT ausgeschaltet oder die Adresse der Station gelöscht, während ein Ausfall gemeldet war, blieb eine weiter stumme Station nach dem Einschalten unerwähnt, und nach einem behobenen Ausfall kam Tage später noch „liefert wieder Werte“. Mit dem Ausschalten ist die Meldung jetzt erledigt: Eine stumme Station wird nach fünf Minuten neu gemeldet, eine Entwarnung kommt nicht mehr.
+- **Ansagen und SignalBot:** Hat sich eine Störung schon erledigt, bevor die Meldung hinausgeht, wird sie nicht mehr gesendet. Was während einer laufenden Ansage dazukommt, geht gleich danach hinaus und bleibt nicht liegen. Tritt dieselbe Störung nach einer Entwarnung bald wieder ein und hält an, kommt die zweite Meldung, sobald die eingestellte Sperre („Dieselbe Meldung frühestens wieder nach“) vorbei ist; bisher blieb sie aus. Wird eine Meldung eingeschaltet, während die Störung schon besteht, kommt sie nach der üblichen Wartezeit einmal; bisher blieb sie aus. Ist der MQTT-Broker gerade nicht erreichbar, geht die Meldung an SignalBot hinaus, sobald er wieder da ist; bisher ging sie verloren.
+- **Healthcheck bei voller oder gesperrter Speicherkarte:** Lassen sich Daten- oder Konfigurationsordner des Plugins nicht beschreiben, nennt der Healthcheck das jetzt als Warnung.
 
 ## Neu in 0.9.45
 
